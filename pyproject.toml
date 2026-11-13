@@ -1,0 +1,83 @@
+[project]
+name = "pyhook"
+version = "0.1.0"
+description = "Reliable multi-tenant webhook delivery service built on PyQueue"
+readme = "README.md"
+authors = [
+    { name = "Aswin Rajagopal", email = "rsaswinrajagopal@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
+    "fastapi>=0.162.6",
+    "pydantic>=2.14.3",
+    "pydantic-settings>=2.16.3",
+    "pyqueue",
+    "redis>=8.1.0",
+    "sqlalchemy[asyncio]>=2.1.8",
+    "structlog>=26.1.0",
+    "uvicorn>=0.54.0",
+]
+
+[project.scripts]
+pyhook = "pyhook:main"
+
+[build-system]
+requires = ["uv_build>=0.13.6,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.5",
+    "ty>=0.0.103",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E",     # pycodestyle errors
+    "W",     # pycodestyle warnings
+    "F",     # pyflakes
+    "I",     # import sorting
+    "UP",    # pyupgrade
+    "B",     # bugbear: likely bugs
+    "ASYNC", # async/await misuse
+    "S",     # bandit security rules
+    "RUF",   # ruff-specific
+]
+ignore = [
+    "E501", # line length is enforced by the formatter, not the linter
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"] # assert is the pytest idiom
+
+[tool.ruff.lint.isort]
+known-first-party = ["pyhook"]
+
+[tool.ruff.format]
+quote-style = "double"
+docstring-code-format = true
+
+[tool.ty.environment]
+python-version = "3.14"
+
+[tool.ty.rules]
+import-not-found = "error"
+division-by-zero = "error"
+unused-awaitable = "error"
+possibly-unresolved-reference = "warn"
+
+[tool.ty.src]
+include = ["src", "tests"]
+
+[tool.uv.sources]
+pyqueue = { git = "https://github.com/rsaswinrajagopal/pyqueue.git" }
