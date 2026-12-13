@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # the API serves every process's metrics: workers write theirs to a volume the API shares
+  - job_name: pyhook
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["api:8000"]
