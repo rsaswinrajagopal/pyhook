@@ -11,8 +11,9 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.162.6",
+    "httpx>=0.28.1",
+    "prometheus-client>=0.26.0",
     "pydantic>=2.14.3",
-    "pydantic-settings>=2.16.3",
     "pyqueue",
     "redis>=8.1.0",
     "sqlalchemy[asyncio]>=2.1.8",
@@ -29,7 +30,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "httpx>=0.28.1",
+    "locust>=2.48.0",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.5",
@@ -58,7 +59,8 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101"] # assert is the pytest idiom
+# assert is the pytest idiom; tests call the local mock receiver with plain blocking httpx
+"tests/**" = ["S101", "S105", "ASYNC210"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["pyhook"]
@@ -69,6 +71,7 @@ docstring-code-format = true
 
 [tool.ty.environment]
 python-version = "3.14"
+python-platform = "linux" # it runs in Docker and CI; os.killpg and SIGKILL exist there
 
 [tool.ty.rules]
 import-not-found = "error"
@@ -81,7 +84,7 @@ include = ["tests/**"]
 rules = { unused-awaitable = "warn" }
 
 [tool.ty.src]
-include = ["src", "tests"]
+include = ["src", "tests", "loadtest"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -91,5 +94,6 @@ asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
 markers = ["integration: hits real Postgres and Redis"]
 
+# PyQueue: github.com/rsaswinrajagopal/pyqueue, pinned by uv.lock to commit 62be5762cd8c
 [tool.uv.sources]
 pyqueue = { git = "https://github.com/rsaswinrajagopal/pyqueue.git" }

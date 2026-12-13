@@ -1,0 +1,138 @@
+name: pyhook
+
+# one image runs api, dispatcher, worker and mock-receiver; only the command differs
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: pyhook
+      POSTGRES_PASSWORD: pyhook
+      POSTGRES_DB: pyhook
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pyhook", "-d", "pyhook"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:8
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build: .
+    image: pyhook:dev
+    # migrations run before the API starts, so every other service can trust the schema
+    command: sh -c "alembic upgrade head && uvicorn pyhook.app:app --host 0.0.0.0 --port 8000"
+    environment:
+      PYHOOK_DATABASE_URL: postgresql+asyncpg://pyhook:pyhook@postgres:5432/pyhook
+      PYHOOK_REDIS_URL: redis://redis:6379/0
+      PYHOOK_MOCK_RECEIVER_URL: http://mock-receiver:9000
+      PROMETHEUS_MULTIPROC_DIR: /metrics-data
+    ports:
+      - "8000:8000"
+    volumes:
+      - metrics-data:/metrics-data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/healthz")
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  dispatcher:
+    image: pyhook:dev
+    command: python -m pyhook.dispatcher
+    environment:
+      PYHOOK_DATABASE_URL: postgresql+asyncpg://pyhook:pyhook@postgres:5432/pyhook
+      PYQUEUE_REDIS_HOST: redis
+    depends_on:
+      api:
+        condition: service_healthy
+
+  worker:
+    image: pyhook:dev
+    command: python -m pyqueue worker --concurrency 4 --import pyhook.worker
+    environment:
+      PYHOOK_DATABASE_URL: postgresql+asyncpg://pyhook:pyhook@postgres:5432/pyhook
+      PYQUEUE_REDIS_HOST: redis
+      PROMETHEUS_MULTIPROC_DIR: /metrics-data
+    volumes:
+      - metrics-data:/metrics-data
+    depends_on:
+      api:
+        condition: service_healthy
+
+  mock-receiver:
+    image: pyhook:dev
+    command: uvicorn pyhook.mock_receiver:app --host 0.0.0.0 --port 9000
+    ports:
+      - "9000:9000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./ops/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    configs:
+      - source: grafana-datasource
+        target: /etc/grafana/provisioning/datasources/prometheus.yml
+      - source: grafana-dashboards
+        target: /etc/grafana/provisioning/dashboards/pyhook.yml
+    volumes:
+      - ./ops/grafana-dashboard.json:/var/lib/grafana/dashboards/pyhook.json:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+# Grafana's provisioning files are short enough to live here instead of in their own files
+configs:
+  grafana-datasource:
+    content: |
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          url: http://prometheus:9090
+          isDefault: true
+  grafana-dashboards:
+    content: |
+      apiVersion: 1
+      providers:
+        - name: pyhook
+          type: file
+          options:
+            path: /var/lib/grafana/dashboards
+
+volumes:
+  postgres-data:
+  metrics-data:
