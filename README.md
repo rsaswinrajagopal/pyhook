@@ -134,11 +134,45 @@ uv run pytest            # Linux or macOS: the chaos tests use SIGKILL
 Every end-to-end test finishes with `assert_nothing_stuck()`: no delivery left in `pending` or
 `queued`. The tests run the real dispatcher, PyQueue workers and mock receiver as subprocesses.
 
-## Numbers
+## Load test (Locust)
 
-On one Ryzen 5 2600 desktop running the whole stack: **188 publishes/s** at p99 650 ms, and
-**64 deliveries/s** sustained, with every one of 19,599 deliveries succeeding exactly once. The
-workers were the bottleneck. Details and the reason are in [docs/benchmarks.md](docs/benchmarks.md).
+The whole stack (all eight containers plus Locust) on one desktop: AMD Ryzen 5 2600 (6 cores /
+12 threads), 32 GB RAM, Docker Desktop. 50 Locust users published events with no wait between
+requests for 60 s, then 25 s more. Every event fanned out to the mock receiver, which answered 200.
+
+| Measurement | Result |
+|---|---|
+| Publish throughput (`POST /v1/events`) | **188 requests/s**, 0 failures (10,665 in 60 s) |
+| Publish latency at 50 users | p50 250 ms · p99 **650 ms** |
+| Delivery throughput, sustained | **64 deliveries/s** (4 worker processes) |
+| Delivery throughput, best second | 124 deliveries/s |
+| Webhook POST time | p50 14 ms · p99 48 ms |
+| Outcome | **19,599 / 19,599 succeeded**, 0 stuck, 0 dead, 0 duplicate sends |
+
+| Container | CPU during the run |
+|---|---|
+| worker | 206% |
+| postgres | 197% |
+| api | 99% (one uvicorn process, one core) |
+| dispatcher | 18% |
+| redis | 10% |
+
+**The bottleneck was the workers.** The API accepted events three times faster than the workers
+delivered them, so a backlog built up and took about four minutes to drain. Nothing was lost while
+it waited: the rows sat in `queued` and their tasks in PyQueue's `queue:pending`. Each task takes
+about 62 ms, but the POST is only 14 ms of that. The rest is mostly per-task setup: PyQueue runs
+every async task in a fresh `asyncio.run()`, so each task opens a new Postgres connection, and
+Postgres starts a new backend process for each one. More worker processes or a connection pooler
+(PgBouncer) are the cheapest fixes. Full method and notes: [docs/benchmarks.md](docs/benchmarks.md).
+
+To run it yourself:
+
+```bash
+docker compose up -d
+docker compose exec api pyhook create-tenant load        # prints the API key
+PYHOOK_API_KEY=<key> uv run locust -f loadtest/locustfile.py --host http://localhost:8000 \
+  --headless -u 50 -r 25 -t 60s
+```
 
 ## Known gaps
 
